@@ -11,5 +11,11 @@ services:
     stdin_open: true
     tty: true
 
+  smoke:
+    extends: dev
+    environment:
+      HF_HUB_OFFLINE: "1"
+    command: ["python", "-m", "abm_replay.smoke"]
+
 volumes:
   hf-cache:

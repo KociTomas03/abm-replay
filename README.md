@@ -38,6 +38,17 @@ docker compose run --rm dev bash # shell; ./src and ./tests are mounted live
 
 Model weights are stored in the `hf-cache` volume, so they are downloaded once.
 
+## Models
+
+Checkpoints are pinned to exact Hugging Face commits in [`src/abm_replay/checkpoints.toml`](src/abm_replay/checkpoints.toml): the OLMo 2 1B base, SFT, DPO and Instruct models.
+
+```sh
+docker compose run --rm dev python -m abm_replay.download        # base, sft, instruct (~12 GB)
+docker compose run --rm dev python -m abm_replay.download dpo    # add the DPO checkpoint
+docker compose run --rm smoke                                     # score two names per checkpoint, twice
+docker compose run --rm dev pytest -m integration                 # model-dependent tests
+```
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
