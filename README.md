@@ -46,6 +46,7 @@ Checkpoints are pinned to exact Hugging Face commits in [`src/abm_replay/checkpo
 docker compose run --rm dev python -m abm_replay.download        # base, sft, instruct (~12 GB)
 docker compose run --rm dev python -m abm_replay.download dpo    # add the DPO checkpoint
 docker compose run --rm smoke                                     # score two names per checkpoint, twice
+docker compose run --rm dev python -m abm_replay.llm.probe        # determinism: repeats, batching, threads
 docker compose run --rm dev pytest -m integration                 # model-dependent tests
 ```
 

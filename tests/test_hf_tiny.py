@@ -94,6 +94,53 @@ def test_same_request_gives_identical_scores(scorer) -> None:
     assert first.terminated == second.terminated
 
 
+BATCH = [
+    ScoreRequest("abc", ("d", "efg"), terminator="\n"),
+    ScoreRequest("a", ("bcdefghij", "j")),
+    ScoreRequest("ghij", ("a", "b", "cc"), terminator=" "),
+]
+
+
+def all_logprobs(results) -> list[float]:
+    values = []
+    for r in results:
+        values += r.raw.logprobs
+        values += r.terminated.logprobs if r.terminated else ()
+    return values
+
+
+def test_batched_matches_unbatched(model) -> None:
+    unbatched = [HFScorer(model, encode, {}).score(r) for r in BATCH]
+    batched = HFScorer(model, encode, {}, batch_size=16).score_many(BATCH)
+    assert all_logprobs(batched) == pytest.approx(all_logprobs(unbatched), abs=1e-5)
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3, 7])
+def test_batch_size_only_changes_rounding(model, batch_size: int) -> None:
+    reference = HFScorer(model, encode, {}, batch_size=16).score_many(BATCH)
+    chunked = HFScorer(model, encode, {}, batch_size=batch_size).score_many(BATCH)
+    assert all_logprobs(chunked) == pytest.approx(all_logprobs(reference), abs=1e-5)
+
+
+def test_padding_does_not_leak(model) -> None:
+    short = ScoreRequest("ab", ("c",))
+    long = ScoreRequest("abcdefghij", ("abcdefghij",))
+    alone = HFScorer(model, encode, {}).score(short).raw.logprobs
+    padded = HFScorer(model, encode, {}, batch_size=2).score_many([short, long])[0].raw.logprobs
+    assert padded == pytest.approx(alone, abs=1e-5)
+
+
+def test_batch_size_is_recorded(model) -> None:
+    scorer = HFScorer(model, encode, {}, batch_size=4)
+    assert scorer.score(BATCH[0]).metadata["batch_size"] == "1"
+    assert scorer.score_many(BATCH)[0].metadata["batch_size"] == "4"
+
+
+def test_zero_batch_size_is_rejected(model) -> None:
+    with pytest.raises(ValueError, match="batch_size"):
+        HFScorer(model, encode, {}, batch_size=0)
+
+
 def test_empty_prompt_is_rejected(scorer) -> None:
     with pytest.raises(ValueError, match="prompt"):
         scorer.score(ScoreRequest("", ("a",)))
