@@ -8,6 +8,7 @@ services:
       - ./src:/app/src
       - ./tests:/app/tests
       - ./pyproject.toml:/app/pyproject.toml:ro
+      - ./runs:/app/runs
       - hf-cache:/models
     stdin_open: true
     tty: true
