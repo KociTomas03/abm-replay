@@ -1,0 +1,8 @@
+# Store and check out text files with LF everywhere, so files copied into
+# the Linux Docker image work regardless of the machine's core.autocrlf.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

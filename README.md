@@ -1,0 +1,29 @@
+# abm-replay
+
+A simulation engine for agent-based models whose agents are driven by large language models, built so that every run can be replayed exactly.
+
+Instead of letting the model sample free text, the engine asks it for a probability distribution over an agent's possible actions, stores that distribution, and does the random sampling itself with a recorded seed. Given the stored distributions and the seed, any run replays bit for bit, and repeated runs over the same agent states need no new model calls.
+
+This is the implementation part of a master's thesis. It is at an early stage: only the project skeleton exists so far.
+
+## Planned scope
+
+- Model adapter that scores a fixed set of candidate actions by log-probability (OLMo 2 1B, CPU).
+- Cache and exact replay of action distributions, with a manifest per run.
+- Seeded sampler, scheduler and one agent interface shared by LLM and rule-based agents.
+- Case study: the naming game, compared with its rule-based version, across the base, SFT and Instruct checkpoints of OLMo 2 1B.
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
+
+```sh
+uv sync                 # create .venv and install dependencies
+uv run ruff check .     # lint
+uv run ruff format .    # format
+uv run pytest           # unit tests (no models needed)
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
