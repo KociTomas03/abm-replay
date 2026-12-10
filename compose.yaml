@@ -1,0 +1,15 @@
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: abm-replay:dev
+    volumes:
+      - ./src:/app/src
+      - ./tests:/app/tests
+      - hf-cache:/models
+    stdin_open: true
+    tty: true
+
+volumes:
+  hf-cache:

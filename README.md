@@ -24,6 +24,20 @@ uv run ruff format .    # format
 uv run pytest           # unit tests (no models needed)
 ```
 
+The language-model dependencies (PyTorch CPU build, transformers) are an optional extra: `uv sync --extra llm`.
+
+## Docker
+
+The CPU image pins its base images by digest and installs exactly what `uv.lock` lists.
+
+```sh
+docker compose build             # build abm-replay:dev
+docker compose run --rm dev      # print package and torch versions
+docker compose run --rm dev bash # shell; ./src and ./tests are mounted live
+```
+
+Model weights are stored in the `hf-cache` volume, so they are downloaded once.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
