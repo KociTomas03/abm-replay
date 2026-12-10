@@ -40,8 +40,9 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not integration'"
+addopts = "-ra --strict-markers -m 'not integration and not llm'"
 markers = [
+    "llm: needs torch and transformers but no downloads; run with `pytest -m llm`",
     "integration: needs downloaded models; run manually with `pytest -m integration`",
 ]
 

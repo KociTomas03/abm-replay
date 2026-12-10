@@ -1,0 +1,106 @@
+"""HFScorer on a tiny randomly initialised OLMo 2 with a character tokenizer: no download."""
+
+import math
+
+import pytest
+
+from abm_replay.llm import ScoreRequest
+
+torch = pytest.importorskip("torch")
+transformers = pytest.importorskip("transformers")
+
+from abm_replay.llm.hf import HFScorer  # noqa: E402
+
+pytestmark = pytest.mark.llm
+
+ALPHABET = "abcdefghij \n"
+
+
+def encode(text: str) -> list[int]:
+    return [ALPHABET.index(ch) for ch in text]
+
+
+@pytest.fixture(scope="module")
+def model():
+    torch.manual_seed(0)
+    config = transformers.Olmo2Config(
+        vocab_size=len(ALPHABET),
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        max_position_embeddings=64,
+        pad_token_id=None,
+    )
+    return transformers.Olmo2ForCausalLM(config).eval()
+
+
+@pytest.fixture(scope="module")
+def scorer(model) -> HFScorer:
+    return HFScorer(model, encode, {"checkpoint": "tiny"})
+
+
+def next_token_logprob(model, ids: list[int], token: int) -> float:
+    """Independent reference: run the model on exactly `ids` and read the next token."""
+    with torch.inference_mode():
+        logits = model(torch.tensor([ids])).logits[0, -1]
+    return torch.log_softmax(logits, dim=-1)[token].item()
+
+
+def test_single_token_matches_reference(model, scorer) -> None:
+    result = scorer.score(ScoreRequest("abc", ("d", "e")))
+    for candidate, value in zip(result.raw.candidates, result.raw.logprobs, strict=True):
+        expected = next_token_logprob(model, encode("abc"), encode(candidate)[0])
+        assert value == pytest.approx(expected, abs=1e-5)
+
+
+def test_multi_token_is_sum_of_conditionals(model, scorer) -> None:
+    value = scorer.score(ScoreRequest("ab", ("cde",))).raw.logprobs[0]
+    ids = encode("ab")
+    expected = 0.0
+    for token in encode("cde"):
+        expected += next_token_logprob(model, ids, token)
+        ids = [*ids, token]
+    assert value == pytest.approx(expected, abs=1e-5)
+
+
+def test_terminated_adds_the_terminator(model, scorer) -> None:
+    result = scorer.score(ScoreRequest("ab", ("cd", "e"), terminator="\n"))
+    assert result.terminated is not None
+    for i, candidate in enumerate(("cd", "e")):
+        ids = encode("ab" + candidate)
+        newline = next_token_logprob(model, ids, encode("\n")[0])
+        expected = result.raw.logprobs[i] + newline
+        assert result.terminated.logprobs[i] == pytest.approx(expected, abs=1e-5)
+        assert result.terminated.logprobs[i] < result.raw.logprobs[i]
+
+
+def test_whole_vocabulary_leaves_nothing_lost(scorer) -> None:
+    result = scorer.score(ScoreRequest("abc", tuple(ALPHABET)))
+    assert result.raw.lost_mass == pytest.approx(0.0, abs=1e-5)
+    assert result.prefix_free
+
+
+def test_overlapping_candidates_are_flagged(scorer) -> None:
+    result = scorer.score(ScoreRequest("abc", ("d", "de")))
+    assert not result.prefix_free
+
+
+def test_same_request_gives_identical_scores(scorer) -> None:
+    request = ScoreRequest("abc", ("de", "f"), terminator="\n")
+    first, second = scorer.score(request), scorer.score(request)
+    assert first.raw.logprobs == second.raw.logprobs
+    assert first.terminated == second.terminated
+
+
+def test_empty_prompt_is_rejected(scorer) -> None:
+    with pytest.raises(ValueError, match="prompt"):
+        scorer.score(ScoreRequest("", ("a",)))
+
+
+def test_metadata_is_attached(scorer) -> None:
+    result = scorer.score(ScoreRequest("a", ("b",)))
+    assert result.metadata["scorer"] == "hf"
+    assert result.metadata["checkpoint"] == "tiny"
+    assert math.isfinite(result.raw.logprobs[0])
