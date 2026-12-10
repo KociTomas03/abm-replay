@@ -42,7 +42,7 @@ class HFScorer:
 
     @classmethod
     def from_checkpoint(
-        cls, checkpoint: Checkpoint, threads: int = 4, batch_size: int = 16
+        cls, checkpoint: Checkpoint, threads: int = 8, batch_size: int = 16
     ) -> "HFScorer":
         torch.use_deterministic_algorithms(True)
         tokenizer = transformers.AutoTokenizer.from_pretrained(
