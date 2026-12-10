@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 class ScoreRequest:
     """A prompt and the candidate continuations to score.
 
-    `terminator` is appended to every candidate for terminated scoring, so that
-    "Momo" and "Momoko" become disjoint events. Without it only raw scores exist.
+    With a `terminator`, terminated scoring also requires that the text after the
+    candidate starts with that character, so that "Momo" and "Momoko" become disjoint
+    events. Without it only raw scores exist.
     """
 
     prompt: str

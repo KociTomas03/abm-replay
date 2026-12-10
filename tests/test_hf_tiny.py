@@ -14,6 +14,7 @@ from abm_replay.llm.hf import HFScorer  # noqa: E402
 pytestmark = pytest.mark.llm
 
 ALPHABET = "abcdefghij \n"
+VOCAB = list(ALPHABET)
 
 
 def encode(text: str) -> list[int]:
@@ -38,7 +39,7 @@ def model():
 
 @pytest.fixture(scope="module")
 def scorer(model) -> HFScorer:
-    return HFScorer(model, encode, {"checkpoint": "tiny"})
+    return HFScorer(model, encode, {"checkpoint": "tiny"}, VOCAB)
 
 
 def next_token_logprob(model, ids: list[int], token: int) -> float:
@@ -76,6 +77,24 @@ def test_terminated_adds_the_terminator(model, scorer) -> None:
         assert result.terminated.logprobs[i] < result.raw.logprobs[i]
 
 
+def test_terminator_counts_every_token_starting_with_it(model) -> None:
+    vocab = [*VOCAB]
+    vocab[ALPHABET.index("j")] = "\nj"
+    scorer = HFScorer(model, encode, {}, vocab)
+    result = scorer.score(ScoreRequest("ab", ("c",), terminator="\n"))
+    ids = encode("abc")
+    p_newline = math.exp(next_token_logprob(model, ids, ALPHABET.index("\n")))
+    p_merged = math.exp(next_token_logprob(model, ids, ALPHABET.index("j")))
+    expected = result.raw.logprobs[0] + math.log(p_newline + p_merged)
+    assert result.terminated is not None
+    assert result.terminated.logprobs[0] == pytest.approx(expected, abs=1e-5)
+
+
+def test_multi_character_terminator_is_rejected(scorer) -> None:
+    with pytest.raises(ValueError, match="single character"):
+        scorer.score(ScoreRequest("ab", ("c",), terminator="\n\n"))
+
+
 def test_whole_vocabulary_leaves_nothing_lost(scorer) -> None:
     result = scorer.score(ScoreRequest("abc", tuple(ALPHABET)))
     assert result.raw.lost_mass == pytest.approx(0.0, abs=1e-5)
@@ -110,35 +129,37 @@ def all_logprobs(results) -> list[float]:
 
 
 def test_batched_matches_unbatched(model) -> None:
-    unbatched = [HFScorer(model, encode, {}).score(r) for r in BATCH]
-    batched = HFScorer(model, encode, {}, batch_size=16).score_many(BATCH)
+    unbatched = [HFScorer(model, encode, {}, VOCAB).score(r) for r in BATCH]
+    batched = HFScorer(model, encode, {}, VOCAB, batch_size=16).score_many(BATCH)
     assert all_logprobs(batched) == pytest.approx(all_logprobs(unbatched), abs=1e-5)
 
 
 @pytest.mark.parametrize("batch_size", [1, 2, 3, 7])
 def test_batch_size_only_changes_rounding(model, batch_size: int) -> None:
-    reference = HFScorer(model, encode, {}, batch_size=16).score_many(BATCH)
-    chunked = HFScorer(model, encode, {}, batch_size=batch_size).score_many(BATCH)
+    reference = HFScorer(model, encode, {}, VOCAB, batch_size=16).score_many(BATCH)
+    chunked = HFScorer(model, encode, {}, VOCAB, batch_size=batch_size).score_many(BATCH)
     assert all_logprobs(chunked) == pytest.approx(all_logprobs(reference), abs=1e-5)
 
 
 def test_padding_does_not_leak(model) -> None:
     short = ScoreRequest("ab", ("c",))
     long = ScoreRequest("abcdefghij", ("abcdefghij",))
-    alone = HFScorer(model, encode, {}).score(short).raw.logprobs
-    padded = HFScorer(model, encode, {}, batch_size=2).score_many([short, long])[0].raw.logprobs
+    alone = HFScorer(model, encode, {}, VOCAB).score(short).raw.logprobs
+    padded = (
+        HFScorer(model, encode, {}, VOCAB, batch_size=2).score_many([short, long])[0].raw.logprobs
+    )
     assert padded == pytest.approx(alone, abs=1e-5)
 
 
 def test_batch_size_is_recorded(model) -> None:
-    scorer = HFScorer(model, encode, {}, batch_size=4)
+    scorer = HFScorer(model, encode, {}, VOCAB, batch_size=4)
     assert scorer.score(BATCH[0]).metadata["batch_size"] == "1"
     assert scorer.score_many(BATCH)[0].metadata["batch_size"] == "4"
 
 
 def test_zero_batch_size_is_rejected(model) -> None:
     with pytest.raises(ValueError, match="batch_size"):
-        HFScorer(model, encode, {}, batch_size=0)
+        HFScorer(model, encode, {}, VOCAB, batch_size=0)
 
 
 def test_empty_prompt_is_rejected(scorer) -> None:

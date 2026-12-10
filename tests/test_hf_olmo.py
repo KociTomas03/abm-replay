@@ -45,6 +45,15 @@ def test_text_prefix_is_not_a_token_prefix(scorer) -> None:
     assert result.prefix_free
 
 
+def test_closing_quote_merged_with_punctuation_still_terminates(scorer) -> None:
+    from abm_replay.ashery_prompt import ANSWER_TERMINATOR, completion_prompt, system_message
+
+    prompt = completion_prompt(system_message(["Q", "M"], []))
+    result = scorer.score(ScoreRequest(prompt, ("Q", "M"), terminator=ANSWER_TERMINATOR))
+    assert result.terminated is not None
+    assert result.terminated.lost_mass < result.raw.lost_mass + 0.02
+
+
 def test_terminated_scores_are_lower(scorer) -> None:
     result = scorer.score(ScoreRequest(PROMPT, (" Kiko", " Momo"), terminator="\n"))
     assert result.terminated is not None
