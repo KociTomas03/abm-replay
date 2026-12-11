@@ -9,7 +9,7 @@ from huggingface_hub import snapshot_download
 
 from abm_replay.checkpoints import DEFAULT_CHECKPOINTS, load_checkpoints
 
-FILES = ["*.json", "*.safetensors", "pytorch_model.bin", "*.txt", "*.model"]
+FILES = ["*.json", "*.safetensors", "pytorch_model*.bin", "*.txt", "*.model"]
 
 
 def main() -> None:

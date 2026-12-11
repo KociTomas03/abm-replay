@@ -1,4 +1,4 @@
-"""Pilot: do the OLMo 2 1B checkpoints play the naming game?
+"""Pilot: do the OLMo 2 checkpoints play the naming game?
 
 Scores hand-made naming-game states (memory 5) with base, SFT and Instruct, under two
 prompts: Ashery et al.'s original and a plain-language variant. Two-name states are
@@ -12,13 +12,17 @@ Reported per checkpoint and prompt (terminated scoring unless stated):
 - position bias: mean P(first listed option) over two-name states, 0.5 = none;
 - label bias: mean P(Q) over two-name states, 0.5 = none.
 
-Usage: python -m abm_replay.pilot [--seed N] [--threads N] [--out PATH]
+Also prints seconds per scored prompt and mean prompt length, for cost estimates.
+
+Usage: python -m abm_replay.pilot [--seed N] [--threads N] [--out PATH] [--checkpoints NAME ...]
 """
 
 import argparse
 import csv
+import gc
 import random
 import statistics
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,6 +98,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--out", type=Path, default=Path("runs/pilot.csv"))
+    parser.add_argument("--checkpoints", nargs="+", default=list(CHECKPOINTS))
     args = parser.parse_args()
 
     registry = load_checkpoints()
@@ -104,7 +109,7 @@ def main() -> None:
     ]
 
     rows = []
-    for name in CHECKPOINTS:
+    for name in args.checkpoints:
         checkpoint = registry[name]
         scorer = HFScorer.from_checkpoint(checkpoint, threads=args.threads)
         tokenizer = transformers.AutoTokenizer.from_pretrained(
@@ -120,7 +125,10 @@ def main() -> None:
                 )
                 for state, options in cases
             ]
+            start = time.perf_counter()
             results = scorer.score_many(requests)
+            elapsed = time.perf_counter() - start
+            tokens = statistics.mean(len(tokenizer(r.prompt).input_ids) for r in requests)
             for (state, options), result in zip(cases, results, strict=True):
                 for mode, dist in (("raw", result.raw), ("terminated", result.terminated)):
                     probs = dict(zip(dist.candidates, dist.probabilities, strict=True))
@@ -144,7 +152,13 @@ def main() -> None:
                             "batch_size": result.metadata["batch_size"],
                         }
                     )
-            print(f"done: {name} / {prompt_name}", flush=True)
+            print(
+                f"done: {name} / {prompt_name}: {elapsed / len(requests):.2f} s per prompt, "
+                f"mean prompt {tokens:.0f} tokens",
+                flush=True,
+            )
+        del scorer
+        gc.collect()
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", newline="", encoding="utf-8") as f:
@@ -153,21 +167,21 @@ def main() -> None:
         writer.writerows(rows)
 
     print(f"\nseed {args.seed}, {len(cases)} cases per checkpoint and prompt, wrote {args.out}\n")
-    print_summary(rows)
-    print_states(rows)
+    print_summary(rows, args.checkpoints)
+    print_states(rows, args.checkpoints)
 
 
 def mean(values) -> float:
     return statistics.mean(values)
 
 
-def print_summary(rows: list[dict]) -> None:
+def print_summary(rows: list[dict], checkpoints: Sequence[str]) -> None:
     print(
         "| checkpoint | prompt | lost raw | lost term. | P(expected) | history contrast "
         "| position bias | label bias |"
     )
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
-    for name in CHECKPOINTS:
+    for name in checkpoints:
         for prompt in PROMPTS:
             group = [r for r in rows if r["checkpoint"] == name and r["prompt"] == prompt]
             raw = [r for r in group if r["mode"] == "raw"]
@@ -186,8 +200,8 @@ def print_summary(rows: list[dict]) -> None:
     print()
 
 
-def print_states(rows: list[dict]) -> None:
-    columns = [(n, p) for n in CHECKPOINTS for p in PROMPTS]
+def print_states(rows: list[dict], checkpoints: Sequence[str]) -> None:
+    columns = [(n, p) for n in checkpoints for p in PROMPTS]
     print("P(expected), terminated, averaged over option orders (top answer if none expected)\n")
     print("| state | expected | " + " | ".join(f"{n}/{p}" for n, p in columns) + " |")
     print("| --- | --- | " + " | ".join("---" for _ in columns) + " |")

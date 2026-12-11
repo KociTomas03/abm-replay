@@ -15,6 +15,7 @@ Usage: python -m abm_replay.floor [--threads N] [--out PATH]
 
 import argparse
 import csv
+import gc
 import random
 import statistics
 from collections.abc import Sequence
@@ -83,11 +84,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--out", type=Path, default=Path("runs/floor.csv"))
+    parser.add_argument("--checkpoints", nargs="+", default=list(CHECKPOINTS))
     args = parser.parse_args()
 
     registry = load_checkpoints()
     rows = []
-    for name in CHECKPOINTS:
+    for name in args.checkpoints:
         checkpoint = registry[name]
         scorer = HFScorer.from_checkpoint(checkpoint, threads=args.threads)
         tokenizer = transformers.AutoTokenizer.from_pretrained(
@@ -117,6 +119,9 @@ def main() -> None:
                     "revision": checkpoint.revision,
                 }
             )
+        del scorer
+        gc.collect()
+        print(f"done: {name}", flush=True)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", newline="", encoding="utf-8") as f:
@@ -134,7 +139,7 @@ def main() -> None:
         )
     print("\n| checkpoint | mean P(partner), 2 letters | mean P(partner), 10 letters | verdict |")
     print("| --- | --- | --- | --- |")
-    for name in CHECKPOINTS:
+    for name in args.checkpoints:
         group = [r for r in rows if r["checkpoint"] == name]
         two = statistics.mean(r["p_partner"] for r in group if len(r["options"]) == 2)
         ten = statistics.mean(r["p_partner"] for r in group if len(r["options"]) == 10)
