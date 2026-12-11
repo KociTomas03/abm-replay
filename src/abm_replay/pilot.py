@@ -30,11 +30,13 @@ from pathlib import Path
 
 import transformers
 
-from abm_replay import ashery_prompt, simple_prompt
-from abm_replay.ashery_prompt import ANSWER_PREFIX, ANSWER_TERMINATOR, USER_MESSAGE, Round
+from abm_replay import simple_prompt
+from abm_replay.ashery_prompt import ANSWER_TERMINATOR, USER_MESSAGE, Round
+from abm_replay.ashery_prompt import system_message as ashery_system_message
 from abm_replay.checkpoints import load_checkpoints
 from abm_replay.llm import ScoreRequest
 from abm_replay.llm.hf import HFScorer
+from abm_replay.prompts import wrap
 
 W2 = ("Q", "M")
 W10 = ("Q", "M", "F", "J", "X", "Y", "K", "B", "R", "T")
@@ -66,7 +68,7 @@ STATES = (
 )
 
 PROMPTS: dict[str, Callable[[Sequence[str], Sequence[Round]], str]] = {
-    "ashery": ashery_prompt.system_message,
+    "ashery": ashery_system_message,
     "simple": simple_prompt.system_message,
 }
 
@@ -79,19 +81,6 @@ def orders(state: State, seed: int, index: int) -> list[list[str]]:
     options = list(state.pool)
     random.Random(seed * 1000 + index).shuffle(options)
     return [options]
-
-
-def build_prompt(chat: bool, tokenizer, system: str) -> str:
-    if chat:
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": USER_MESSAGE},
-        ]
-        return (
-            tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-            + ANSWER_PREFIX
-        )
-    return ashery_prompt.completion_prompt(system)
 
 
 def main() -> None:
@@ -123,7 +112,7 @@ def main() -> None:
         for prompt_name, render in PROMPTS.items():
             requests = [
                 ScoreRequest(
-                    build_prompt(chat, tokenizer, render(options, state.history)),
+                    wrap(chat, tokenizer, render(options, state.history), USER_MESSAGE),
                     tuple(options),
                     ANSWER_TERMINATOR,
                 )

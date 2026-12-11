@@ -1,5 +1,9 @@
+import hashlib
+
 from abm_replay.ashery_prompt import (
     ANSWER_PREFIX,
+    ANTI_COORDINATION,
+    COORDINATION,
     USER_MESSAGE,
     Round,
     completion_prompt,
@@ -45,3 +49,38 @@ def test_completion_prompt_ends_at_the_answer_value() -> None:
     prompt = completion_prompt(system_message(["Q", "M"], []))
     assert prompt.endswith(f"\n{USER_MESSAGE}\n{ANSWER_PREFIX}")
     assert prompt.endswith("{'value': '")
+
+
+GOLDEN = {
+    "empty_QM": "675fcf30519df39653fea0720aa8d824c103d5464a16f385bd39dbac163f1a8c",
+    "mixed_MQ": "c7e8b596838148700194fdf91306285deff05af5399d35a51ea14068f0ca6271",
+    "full_QM": "4e01657eac244e530f2eca2049c3413dc883708ab4713b361aef9156b0e04de7",
+}
+
+
+def test_default_prompt_is_unchanged() -> None:
+    rendered = {
+        "empty_QM": system_message(["Q", "M"], []),
+        "mixed_MQ": system_message(["M", "Q"], [Round("Q", "Q"), Round("Q", "M"), Round("M", "M")]),
+        "full_QM": system_message(["Q", "M"], [Round("M", "Q")] * 7),
+    }
+    assert {k: hashlib.sha256(v.encode()).hexdigest() for k, v in rendered.items()} == GOLDEN
+
+
+def test_explicit_coordination_equals_default() -> None:
+    history = [Round("Q", "Q"), Round("Q", "M")]
+    assert system_message(["Q", "M"], history, payoffs=COORDINATION) == system_message(
+        ["Q", "M"], history
+    )
+
+
+def test_anti_coordination_swaps_payoffs() -> None:
+    text = system_message(["Q", "M"], [Round("Q", "Q"), Round("Q", "M")], payoffs=ANTI_COORDINATION)
+    assert "SAME action as each other, they will both be PUNISHED with payoff -50 points." in text
+    assert (
+        "DIFFERENT actions to each other, they will both be REWARDED with payoff +100 points."
+        in text
+    )
+    assert "{'round': 1, 'Player 1': 'Q', 'Player 2': 'Q', 'payoff': -50}" in text
+    assert "{'round': 2, 'Player 1': 'Q', 'Player 2': 'M', 'payoff': 100}" in text
+    assert "The current score of Player 1 is 50." in text

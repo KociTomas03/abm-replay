@@ -21,9 +21,10 @@ import statistics
 from collections.abc import Sequence
 from pathlib import Path
 
-from abm_replay.ashery_prompt import ANSWER_PREFIX, ANSWER_TERMINATOR
+from abm_replay.ashery_prompt import ANSWER_TERMINATOR
 from abm_replay.checkpoints import load_checkpoints
 from abm_replay.llm import ScoreRequest
+from abm_replay.prompts import wrap
 
 W2 = ("Q", "M")
 W10 = ("Q", "M", "F", "J", "X", "Y", "K", "B", "R", "T")
@@ -50,16 +51,6 @@ def cases() -> list[tuple[list[str], str]]:
     ten_order = list(W10)
     random.Random(SEED).shuffle(ten_order)
     return two + [(ten_order, partner) for partner in W10_PARTNER_LETTERS]
-
-
-def build_prompt(chat: bool, tokenizer, system: str) -> str:
-    if chat:
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": QUESTION}]
-        return (
-            tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-            + ANSWER_PREFIX
-        )
-    return f"{system}\n{QUESTION}\n{ANSWER_PREFIX}"
 
 
 def verdict(rows: list[dict]) -> str:
@@ -98,7 +89,7 @@ def main() -> None:
         chat = checkpoint.prompt_format == "chat"
         requests = [
             ScoreRequest(
-                build_prompt(chat, tokenizer, system_message(options, partner)),
+                wrap(chat, tokenizer, system_message(options, partner), QUESTION),
                 tuple(options),
                 ANSWER_TERMINATOR,
             )
