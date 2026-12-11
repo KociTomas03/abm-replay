@@ -15,6 +15,7 @@ Reported per checkpoint and prompt (terminated scoring unless stated):
 Also prints seconds per scored prompt and mean prompt length, for cost estimates.
 
 Usage: python -m abm_replay.pilot [--seed N] [--threads N] [--out PATH] [--checkpoints NAME ...]
+       [--batch-size N]
 """
 
 import argparse
@@ -99,6 +100,7 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--out", type=Path, default=Path("runs/pilot.csv"))
     parser.add_argument("--checkpoints", nargs="+", default=list(CHECKPOINTS))
+    parser.add_argument("--batch-size", type=int, default=16)
     args = parser.parse_args()
 
     registry = load_checkpoints()
@@ -111,7 +113,9 @@ def main() -> None:
     rows = []
     for name in args.checkpoints:
         checkpoint = registry[name]
-        scorer = HFScorer.from_checkpoint(checkpoint, threads=args.threads)
+        scorer = HFScorer.from_checkpoint(
+            checkpoint, threads=args.threads, batch_size=args.batch_size
+        )
         tokenizer = transformers.AutoTokenizer.from_pretrained(
             checkpoint.repo, revision=checkpoint.revision
         )
