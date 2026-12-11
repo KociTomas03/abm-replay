@@ -163,15 +163,16 @@ class HFScorer:
             kwargs = {"attention_mask": mask} if bool((mask == 0).any()) else {}
             with torch.inference_mode():
                 logits = self._model(input_ids, **kwargs).logits
-            log_probs = torch.log_softmax(logits.float(), dim=-1)
             for i, (prompt, continuation, terminator) in enumerate(chunk):
                 first = len(prompt) - 1
+                last = len(prompt) + len(continuation) - 1
+                log_probs = torch.log_softmax(logits[i, first : last + 1].float(), dim=-1)
                 token_logprobs = [
-                    log_probs[i, first + j, token].item() for j, token in enumerate(continuation)
+                    log_probs[j, token].item() for j, token in enumerate(continuation)
                 ]
                 terminator_logprob = None
                 if terminator is not None:
-                    last = len(prompt) + len(continuation) - 1
-                    terminator_logprob = torch.logsumexp(log_probs[i, last, terminator], 0).item()
+                    terminator_logprob = torch.logsumexp(log_probs[-1, terminator], 0).item()
                 out.append((token_logprobs, terminator_logprob))
+            del logits
         return out
