@@ -172,3 +172,18 @@ def test_metadata_is_attached(scorer) -> None:
     assert result.metadata["scorer"] == "hf"
     assert result.metadata["checkpoint"] == "tiny"
     assert math.isfinite(result.raw.logprobs[0])
+
+
+def test_cached_scorer_returns_the_direct_result(scorer) -> None:
+    from abm_replay.cache import CachedScorer, ScoreStore
+
+    identity = {"repo": "tiny", "revision": "0", "dtype": "float32"}
+    request = [ScoreRequest("abc", ("d", "ef"), "j"), ScoreRequest("ba", ("c", "de"), "j")]
+    direct = scorer.score_many(request)
+    with ScoreStore(":memory:") as store:
+        CachedScorer(scorer, store, identity).score_many(request)
+        replayed = CachedScorer(scorer, store, identity).score_many(request)
+    for d, r in zip(direct, replayed, strict=True):
+        assert r.metadata["cache"] == "hit"
+        assert d.raw == r.raw
+        assert d.terminated == r.terminated
