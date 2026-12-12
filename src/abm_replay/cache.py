@@ -7,12 +7,24 @@ move results by about 1e-5, so the first stored value is the one every replay us
 and the settings it was computed with stay in its metadata.
 
 Replay reads from the store only; nothing is ever recomputed for a stored key.
+
+A store moves between machines as an export: one JSON line per score, sorted by key,
+with a `.sha256` file beside it. Import checks the file against that checksum and every
+row against its own key before writing anything. A key already present keeps its
+stored value.
+
+Usage:
+  python -m abm_replay.cache export [--cache PATH] FILE
+  python -m abm_replay.cache import [--cache PATH] FILE
 """
 
+import argparse
 import hashlib
 import json
 import sqlite3
+import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -41,6 +53,36 @@ CREATE TABLE IF NOT EXISTS scores (
     created_at TEXT NOT NULL
 )
 """
+
+
+_COLUMNS = (
+    "key",
+    "repo",
+    "revision",
+    "prompt_sha256",
+    "prompt",
+    "candidates",
+    "terminator",
+    "raw_logprobs",
+    "terminated_logprobs",
+    "prefix_free",
+    "metadata",
+    "created_at",
+)
+_INSERT = f"INSERT OR IGNORE INTO scores VALUES ({','.join('?' * len(_COLUMNS))})"
+
+
+@dataclass(frozen=True)
+class ImportReport:
+    """`differing` counts rows whose key is already stored with other log-probabilities."""
+
+    added: int
+    present: int
+    differing: int
+
+
+def checksum_path(path: Path) -> Path:
+    return path.with_name(path.name + ".sha256")
 
 
 def identity_from(metadata: Mapping[str, str]) -> dict[str, str]:
@@ -137,9 +179,59 @@ class ScoreStore:
             for key, result in items
         ]
         with self._db:
-            self._db.executemany(
-                "INSERT OR IGNORE INTO scores VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows
-            )
+            self._db.executemany(_INSERT, rows)
+
+    def export_to(self, path: Path | str) -> int:
+        """Write every score to `path` and its checksum beside it; returns the count."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = self._db.execute(f"SELECT {','.join(_COLUMNS)} FROM scores ORDER BY key")
+        lines = [
+            json.dumps(dict(zip(_COLUMNS, row, strict=True)), ensure_ascii=False) for row in rows
+        ]
+        data = "".join(line + "\n" for line in lines).encode("utf-8")
+        path.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        checksum_path(path).write_bytes(f"{digest}  {path.name}\n".encode())
+        return len(lines)
+
+    def import_from(self, path: Path | str) -> ImportReport:
+        """Add the scores of an export. All rows are verified before any is written."""
+        path = Path(path)
+        data = path.read_bytes()
+        expected = checksum_path(path).read_text(encoding="utf-8").split()[0]
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"{path} does not match {checksum_path(path).name}")
+        rows = [json.loads(line) for line in data.decode("utf-8").split("\n") if line]
+        for number, row in enumerate(rows, start=1):
+            _verify_row(row, number)
+
+        added = present = differing = 0
+        with self._db:
+            for row in rows:
+                stored = self._db.execute(
+                    "SELECT raw_logprobs, terminated_logprobs FROM scores WHERE key = ?",
+                    (row["key"],),
+                ).fetchone()
+                if stored is None:
+                    self._db.execute(_INSERT, [row[c] for c in _COLUMNS])
+                    added += 1
+                else:
+                    present += 1
+                    differing += stored != (row["raw_logprobs"], row["terminated_logprobs"])
+        return ImportReport(added, present, differing)
+
+
+def _verify_row(row: Mapping, number: int) -> None:
+    """The key must follow from the row's content under the current scoring version."""
+    request = ScoreRequest(row["prompt"], tuple(json.loads(row["candidates"])), row["terminator"])
+    metadata = json.loads(row["metadata"])
+    identity = {"repo": row["repo"], "revision": row["revision"], "dtype": metadata["dtype"]}
+    if request_key(identity, request) != row["key"]:
+        raise ValueError(
+            f"row {number}: key does not match its content "
+            f"(edited, or written under another scoring version than {SCORING_VERSION})"
+        )
 
 
 class CachedScorer:
@@ -200,3 +292,26 @@ class CachedScorer:
                 )
             )
         return out
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Export or import a score cache.")
+    parser.add_argument("command", choices=["export", "import"])
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--cache", type=Path, default=Path("runs/cache.sqlite"))
+    args = parser.parse_args(argv)
+    if args.command == "export" and not args.cache.exists():
+        sys.exit(f"no cache at {args.cache}")
+    with ScoreStore(args.cache) as store:
+        if args.command == "export":
+            print(f"exported {store.export_to(args.file)} scores to {args.file}")
+        else:
+            report = store.import_from(args.file)
+            print(
+                f"added {report.added}, already stored {report.present} "
+                f"({report.differing} with different values, kept the stored ones)"
+            )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,17 @@
+import hashlib
+from dataclasses import replace
+
 import pytest
 
 from abm_replay import cache
-from abm_replay.cache import CachedScorer, ScoreStore, identity_from, request_key
+from abm_replay.cache import (
+    CachedScorer,
+    ImportReport,
+    ScoreStore,
+    checksum_path,
+    identity_from,
+    request_key,
+)
 from abm_replay.llm import ScoreRequest
 from abm_replay.llm.fake import FakeScorer
 from abm_replay.policy import cases
@@ -143,3 +153,79 @@ def test_policy_cases_cover_every_state_in_both_orders() -> None:
     assert all_cases[0].state == "" and all_cases[0].options == ("M", "Q")
     assert all_cases[1].state == "" and all_cases[1].options == ("Q", "M")
     assert len({(c.state, c.options) for c in all_cases}) == 2730
+
+
+class WithDtype(FakeScorer):
+    """FakeScorer whose metadata carries the dtype, as HFScorer's does."""
+
+    def score(self, request):
+        result = super().score(request)
+        return replace(result, metadata={**result.metadata, "dtype": "float32"})
+
+
+def filled(path) -> ScoreStore:
+    store = ScoreStore(path)
+    CachedScorer(WithDtype(RAW, TERMINATED), store, IDENTITY).score_many(requests())
+    return store
+
+
+def test_exported_cache_hits_from_another_folder(tmp_path) -> None:
+    with filled(tmp_path / "a" / "cache.sqlite") as source:
+        assert source.export_to(tmp_path / "a" / "scores.jsonl") == 10
+    moved = tmp_path / "b"
+    moved.mkdir()
+    for name in ("scores.jsonl", "scores.jsonl.sha256"):
+        (tmp_path / "a" / name).rename(moved / name)
+    inner = fake()
+    with ScoreStore(moved / "cache.sqlite") as target:
+        assert target.import_from(moved / "scores.jsonl") == ImportReport(10, 0, 0)
+        replayed = CachedScorer(inner, target, IDENTITY).score_many(requests())
+    assert inner.calls == 0
+    assert [r.raw.logprobs for r in replayed] == [
+        r.raw.logprobs for r in fake().score_many(requests())
+    ]
+
+
+def test_export_is_deterministic(tmp_path) -> None:
+    with filled(":memory:") as store:
+        store.export_to(tmp_path / "one.jsonl")
+        store.export_to(tmp_path / "two.jsonl")
+    assert (tmp_path / "one.jsonl").read_bytes() == (tmp_path / "two.jsonl").read_bytes()
+
+
+def test_changed_file_fails_the_checksum(tmp_path) -> None:
+    path = tmp_path / "scores.jsonl"
+    with filled(":memory:") as store:
+        store.export_to(path)
+    path.write_bytes(path.read_bytes().replace(b"prompt 1", b"prompt X", 1))
+    with ScoreStore(":memory:") as target:
+        with pytest.raises(ValueError, match="does not match"):
+            target.import_from(path)
+        assert len(target) == 0
+
+
+def test_row_that_does_not_match_its_key_is_rejected_entirely(tmp_path) -> None:
+    path = tmp_path / "scores.jsonl"
+    with filled(":memory:") as store:
+        store.export_to(path)
+    lines = path.read_bytes().split(b"\n")
+    lines[-2] = lines[-2].replace(b'"revision": "abc123"', b'"revision": "other"')
+    data = b"\n".join(lines)
+    path.write_bytes(data)
+    checksum_path(path).write_text(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n")
+    with ScoreStore(":memory:") as target:
+        with pytest.raises(ValueError, match="row 10"):
+            target.import_from(path)
+        assert len(target) == 0
+
+
+def test_import_keeps_stored_values_and_reports_differences(tmp_path) -> None:
+    path = tmp_path / "scores.jsonl"
+    with filled(":memory:") as store:
+        store.export_to(path)
+    other = {p: {"M": -1.0, "Q": -1.0} for p in PROMPTS[:3]}
+    with ScoreStore(":memory:") as target:
+        CachedScorer(WithDtype(other, other), target, IDENTITY).score_many(requests(PROMPTS[:3]))
+        assert target.import_from(path) == ImportReport(7, 3, 3)
+        kept = CachedScorer(fake(), target, IDENTITY).score(requests()[0])
+    assert kept.raw.logprobs == (-1.0, -1.0)

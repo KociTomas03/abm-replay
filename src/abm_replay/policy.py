@@ -7,8 +7,8 @@ is missing.
 
 Usage:
   python -m abm_replay.policy build --checkpoint NAME [--payoffs coordination|anti]
-         [--limit N] [--threads N] [--batch-size N] [--cache PATH]
-  python -m abm_replay.policy export --checkpoint NAME [--payoffs ...] [--limit N]
+         [--memory N] [--limit N] [--threads N] [--batch-size N] [--cache PATH]
+  python -m abm_replay.policy export --checkpoint NAME [--payoffs ...] [--memory N] [--limit N]
          [--cache PATH] --out PATH
 """
 
@@ -145,6 +145,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("command", choices=["build", "export"])
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--payoffs", choices=list(PAYOFFS), default="coordination")
+    parser.add_argument("--memory", type=int, default=MEMORY, help="rounds an agent remembers")
     parser.add_argument("--limit", type=int, help="only the first N cases")
     parser.add_argument("--cache", type=Path, default=Path("runs/cache.sqlite"))
     parser.add_argument("--threads", type=int, default=8)
@@ -161,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     tokenizer = transformers.AutoTokenizer.from_pretrained(
         checkpoint.repo, revision=checkpoint.revision
     )
-    selected = cases(payoffs=PAYOFFS[args.payoffs])[: args.limit]
+    selected = cases(memory=args.memory, payoffs=PAYOFFS[args.payoffs])[: args.limit]
     (build if args.command == "build" else export)(args, checkpoint, selected, tokenizer)
 
 
