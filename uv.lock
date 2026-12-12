@@ -10,6 +10,9 @@ resolution-markers = [
 name = "abm-replay"
 version = "0.0.1"
 source = { editable = "." }
+dependencies = [
+    { name = "numpy" },
+]
 
 [package.optional-dependencies]
 llm = [
@@ -28,6 +31,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'llm'", specifier = ">=2.7.0" },
+    { name = "numpy", specifier = ">=2.5.5" },
     { name = "torch", marker = "extra == 'llm'", specifier = ">=2.15.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "transformers", marker = "extra == 'llm'", specifier = ">=5.27.0" },
 ]
