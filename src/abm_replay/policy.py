@@ -114,6 +114,7 @@ def export(args, checkpoint: Checkpoint, selected: list[Case], tokenizer) -> Non
             + ["lost_mass"]
             + [f"raw_logprob_{x}" for x in LETTERS]
             + [f"terminated_logprob_{x}" for x in LETTERS]
+            + ["key"]
         )
         for case, key in zip(selected, keys, strict=True):
             result = found[key]
@@ -134,6 +135,7 @@ def export(args, checkpoint: Checkpoint, selected: list[Case], tokenizer) -> Non
                 + [repr(result.terminated.lost_mass)]
                 + [repr(raw[x]) for x in LETTERS]
                 + [repr(term[x]) for x in LETTERS]
+                + [key]
             )
     print(f"wrote {len(keys)} cases to {args.out}")
 
