@@ -30,10 +30,13 @@ COLUMNS = [
 ]
 
 
-def write_table(path, memory: int = 2, skip: int = 0, p_m=lambda history: 0.5) -> None:
+def write_table(
+    path, memory: int = 2, skip: int = 0, p_m=lambda history: 0.5, letters=("M", "Q")
+) -> None:
     rows = []
-    for history in memory_states(("M", "Q"), memory):
-        for order in option_orders(["M", "Q"]):
+    columns = [c.replace("_M", f"_{letters[0]}").replace("_Q", f"_{letters[1]}") for c in COLUMNS]
+    for history in memory_states(letters, memory):
+        for order in option_orders(letters):
             p = p_m(history)
             key = f"key-{state_key(history)}-{''.join(order)}"
             values = [math.log(p), math.log(1 - p)]
@@ -42,7 +45,7 @@ def write_table(path, memory: int = 2, skip: int = 0, p_m=lambda history: 0.5) -
             )
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(COLUMNS)
+        writer.writerow(columns)
         writer.writerows(rows[skip:])
 
 
@@ -53,6 +56,8 @@ def follows_partner(history) -> float:
 
 
 class Recorder:
+    letters = ("M", "Q")
+
     def __init__(self) -> None:
         self.longest = 0
 
@@ -104,6 +109,7 @@ def test_command_line_output_is_byte_identical(tmp_path, capsys) -> None:
     write_table(tmp_path / "table.csv", p_m=follows_partner)
     for out in ("a", "b"):
         arguments = ["--table", str(tmp_path / "table.csv"), "--runs", "5", "--log-run", "2"]
+        arguments.append("--allow-dirty")
         main([*arguments, "--out", str(tmp_path / out)])
     for name in ("runs.csv", "summary.json", "events-run2.jsonl"):
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
@@ -132,3 +138,11 @@ def test_table_with_a_missing_case_is_rejected(tmp_path) -> None:
 def test_wilson_interval_matches_known_values() -> None:
     assert wilson(0, 100) == pytest.approx((0.0, 0.0370), abs=1e-4)
     assert wilson(90, 100) == pytest.approx((0.8256, 0.9448), abs=1e-4)
+
+
+def test_table_names_set_the_letters_of_the_game(tmp_path) -> None:
+    write_table(tmp_path / "table.csv", p_m=lambda history: 0.98, letters=("F", "J"))
+    table = TablePolicy.load(tmp_path / "table.csv", memory=2)
+    assert table.letters == ("F", "J")
+    result = play(table, run_streams(0, 0, 24))
+    assert result.converged and result.letter == "F"

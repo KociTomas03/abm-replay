@@ -11,7 +11,7 @@ payoffs would show that it is not driven by the payoffs.
 Usage:
   python -m abm_replay.game [--policy table|prior|uniform|wsls] [--table PATH]
          [--memory 2] [--agents 24] [--runs 100] [--seed 0] [--temperature 1]
-         [--max-interactions 3000] [--log-run I] --out DIR
+         [--max-interactions 3000] [--log-run I] [--allow-dirty] --out DIR
 """
 
 import argparse
@@ -29,17 +29,19 @@ from typing import IO, Protocol
 import numpy as np
 
 from abm_replay.ashery_prompt import Round
+from abm_replay.provenance import manifest, require_clean, write_manifest
 from abm_replay.sampler import Streams, apply_temperature, draw, run_streams, sample
 from abm_replay.states import History, memory_states, option_orders, state_key
 
 LETTERS = ("M", "Q")
-ORDERS = tuple(tuple(order) for order in option_orders(LETTERS))
 THRESHOLD = 0.95
 
 
 class Policy(Protocol):
+    letters: tuple[str, ...]
+
     def decide(self, history: History, order: tuple[str, ...]) -> tuple[Sequence[float], str]:
-        """Log-probabilities of `LETTERS`, and the cache key they come from ("" if none)."""
+        """Log-probabilities of `letters`, and the cache key they come from ("" if none)."""
         ...
 
 
@@ -50,6 +52,7 @@ class TablePolicy:
     revision: str
     payoffs: str
     sha256: str
+    letters: tuple[str, ...] = LETTERS
 
     @classmethod
     def load(cls, path: Path | str, memory: int) -> "TablePolicy":
@@ -61,17 +64,20 @@ class TablePolicy:
         sources = {(r["checkpoint"], r["revision"], r["payoffs"]) for r in rows}
         if len(sources) != 1:
             raise ValueError(f"{path} mixes several sources: {sorted(sources)}")
+        prefix = "terminated_logprob_"
+        letters = tuple(c.removeprefix(prefix) for c in rows[0] if c.startswith(prefix))
+        orders = option_orders(letters)
         entries = {
             (r["state"], r["options"]): (
-                tuple(float(r[f"terminated_logprob_{x}"]) for x in LETTERS),
+                tuple(float(r[prefix + x]) for x in letters),
                 r["key"],
             )
             for r in rows
         }
         needed = [
             (state_key(history), "".join(order))
-            for history in memory_states(LETTERS, memory)
-            for order in ORDERS
+            for history in memory_states(letters, memory)
+            for order in orders
         ]
         missing = [case for case in needed if case not in entries]
         if missing:
@@ -79,7 +85,8 @@ class TablePolicy:
                 f"{path} lacks {len(missing)} of {len(needed)} cases, e.g. {missing[0]}"
             )
         checkpoint, revision, payoffs = sources.pop()
-        return cls(entries, checkpoint, revision, payoffs, hashlib.sha256(data).hexdigest())
+        digest = hashlib.sha256(data).hexdigest()
+        return cls(entries, checkpoint, revision, payoffs, digest, letters)
 
     def decide(self, history: History, order: tuple[str, ...]) -> tuple[Sequence[float], str]:
         return self.entries[state_key(history), "".join(order)]
@@ -91,11 +98,17 @@ class PriorPolicy:
 
     table: TablePolicy
 
+    @property
+    def letters(self) -> tuple[str, ...]:
+        return self.table.letters
+
     def decide(self, history: History, order: tuple[str, ...]) -> tuple[Sequence[float], str]:
         return self.table.decide((), order)
 
 
 class UniformPolicy:
+    letters = LETTERS
+
     def decide(self, history: History, order: tuple[str, ...]) -> tuple[Sequence[float], str]:
         return (math.log(0.5), math.log(0.5)), ""
 
@@ -103,9 +116,11 @@ class UniformPolicy:
 class WinStayLoseRandom:
     """Positive control: keep the letter after a match, otherwise pick at random."""
 
+    letters = LETTERS
+
     def decide(self, history: History, order: tuple[str, ...]) -> tuple[Sequence[float], str]:
         if history and history[-1].mine == history[-1].partner:
-            return tuple(0.0 if x == history[-1].mine else -math.inf for x in LETTERS), ""
+            return tuple(0.0 if x == history[-1].mine else -math.inf for x in self.letters), ""
         return (math.log(0.5), math.log(0.5)), ""
 
 
@@ -132,6 +147,8 @@ def play(
         raise ValueError("at least two agents and a memory of one round are required")
     window = 3 * agents
     needed = math.ceil(THRESHOLD * window)
+    letters = policy.letters
+    orders = option_orders(letters)
     histories: list[deque[Round]] = [deque(maxlen=memory) for _ in range(agents)]
     recent: deque[str] = deque(maxlen=window)  # the matched letter, or "" for a mismatch
     matches = 0
@@ -146,11 +163,11 @@ def play(
         choices = []
         for agent, partner in ((first, second), (second, first)):
             rng = streams.agents[agent]
-            order = ORDERS[draw(rng, len(ORDERS))]
+            order = tuple(orders[draw(rng, len(orders))])
             history = tuple(histories[agent])
             logprobs, key = policy.decide(history, order)
             probabilities = apply_temperature(logprobs, temperature)
-            choice = LETTERS[sample(probabilities, rng)]
+            choice = letters[sample(probabilities, rng)]
             choices.append(choice)
             if log is not None:
                 event = {
@@ -160,7 +177,7 @@ def play(
                     "state": state_key(history),
                     "order": "".join(order),
                     "key": key,
-                    f"p_{LETTERS[0]}": probabilities[0],
+                    f"p_{letters[0]}": probabilities[0],
                     "choice": choice,
                 }
                 log.write(json.dumps(event, sort_keys=True) + "\n")
@@ -195,7 +212,7 @@ def wilson(successes: int, total: int, z: float = 1.959963984540054) -> tuple[fl
     return max(0.0, (centre - margin) / scale), min(1.0, (centre + margin) / scale)
 
 
-def summarise(results: Sequence[RunResult]) -> dict:
+def summarise(results: Sequence[RunResult], letters: Sequence[str] = LETTERS) -> dict:
     done = [r for r in results if r.converged]
     low, high = wilson(len(done), len(results))
     return {
@@ -204,11 +221,18 @@ def summarise(results: Sequence[RunResult]) -> dict:
         "converged_fraction": len(done) / len(results),
         "wilson_95": [low, high],
         "median_interactions": statistics.median(r.interactions for r in done) if done else None,
-        f"share_{LETTERS[0]}": (
-            sum(r.letter == LETTERS[0] for r in done) / len(done) if done else None
+        f"share_{letters[0]}": (
+            sum(r.letter == letters[0] for r in done) / len(done) if done else None
         ),
         "mean_final_match_rate": statistics.mean(r.match_rate for r in results),
     }
+
+
+CONFIG_KEYS = ("policy", "payoffs", "memory", "agents", "temperature", "max_interactions")
+
+
+def models_of(tables: Sequence[TablePolicy]) -> list[dict[str, str]]:
+    return [{"checkpoint": t.checkpoint, "revision": t.revision} for t in tables]
 
 
 def simulate(
@@ -266,7 +290,7 @@ def simulate(
         "temperature": float(temperature),
         "max_interactions": max_interactions,
         "numpy": np.__version__,
-        **summarise(results),
+        **summarise(results, policy.letters),
     }
     text = json.dumps(summary, indent=2) + "\n"
     (out / "summary.json").write_text(text, encoding="utf-8", newline="\n")
@@ -287,7 +311,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--max-interactions", type=int, default=3000)
     parser.add_argument("--log-run", type=int, help="write the event log of this run")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--allow-dirty", action="store_true", help="run on uncommitted code")
     args = parser.parse_args(argv)
+    git = require_clean(args.allow_dirty)
 
     table = None
     if args.policy in ("table", "prior"):
@@ -305,6 +331,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         temperature=args.temperature,
         max_interactions=args.max_interactions,
         log_run=args.log_run,
+    )
+    write_manifest(
+        args.out,
+        manifest(
+            "game",
+            config={k: v for k, v in summary.items() if k in CONFIG_KEYS},
+            seeds={"master": args.seed, "runs": args.runs},
+            models=models_of([table] if table else []),
+            tables={table.checkpoint: table.sha256} if table else {},
+            git=git,
+        ),
     )
     print(json.dumps(summary, indent=2))
 

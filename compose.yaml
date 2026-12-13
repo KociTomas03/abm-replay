@@ -9,6 +9,8 @@ services:
       - ./tests:/app/tests
       - ./pyproject.toml:/app/pyproject.toml:ro
       - ./runs:/app/runs
+      - ./uv.lock:/app/uv.lock:ro
+      - ./.git:/app/.git:ro
       - hf-cache:/models
     stdin_open: true
     tty: true

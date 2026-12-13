@@ -7,9 +7,10 @@ is missing.
 
 Usage:
   python -m abm_replay.policy build --checkpoint NAME [--payoffs coordination|anti]
-         [--memory N] [--limit N] [--threads N] [--batch-size N] [--cache PATH]
-  python -m abm_replay.policy export --checkpoint NAME [--payoffs ...] [--memory N] [--limit N]
-         [--cache PATH] --out PATH
+         [--memory N] [--letters MQ] [--limit N] [--threads N] [--batch-size N]
+         [--cache PATH] [--allow-dirty]
+  python -m abm_replay.policy export --checkpoint NAME [--payoffs ...] [--memory N] [--letters MQ]
+         [--limit N] [--cache PATH] --out PATH
 """
 
 import argparse
@@ -32,6 +33,7 @@ from abm_replay.cache import CachedScorer, ScoreStore, identity_from, request_ke
 from abm_replay.checkpoints import Checkpoint, load_checkpoints
 from abm_replay.llm import ScoreRequest
 from abm_replay.prompts import wrap
+from abm_replay.provenance import manifest, require_clean, template_hash, write_manifest
 from abm_replay.states import memory_states, option_orders, state_key
 
 PAYOFFS = {"coordination": COORDINATION, "anti": ANTI_COORDINATION}
@@ -78,6 +80,25 @@ def build(args, checkpoint: Checkpoint, selected: list[Case], tokenizer) -> None
         keys = {request_key(identity, r): r for r in requests}
         todo = [r for k, r in keys.items() if k not in store.get_many(keys)]
         print(f"{len(requests)} cases, {len(requests) - len(todo)} already stored", flush=True)
+        write_manifest(
+            args.cache.parent / "manifests",
+            manifest(
+                "policy build",
+                config={
+                    "payoffs": args.payoffs,
+                    "letters": "".join(args.letters),
+                    "memory": args.memory,
+                    "cases": len(requests),
+                    "already_stored": len(requests) - len(todo),
+                    "threads": args.threads,
+                    "batch_size": args.batch_size,
+                    "dtype": DTYPE,
+                },
+                models=[checkpoint_identity(checkpoint) | {"checkpoint": checkpoint.name}],
+                templates={"ashery2025": template_hash(args.letters)},
+                git=args.git,
+            ),
+        )
         if not todo:
             return
         scorer = HFScorer.from_checkpoint(checkpoint, args.threads, args.batch_size)
@@ -110,10 +131,10 @@ def export(args, checkpoint: Checkpoint, selected: list[Case], tokenizer) -> Non
         writer = csv.writer(f)
         writer.writerow(
             ["checkpoint", "revision", "payoffs", "state", "options"]
-            + [f"p_{x}" for x in LETTERS]
+            + [f"p_{x}" for x in args.letters]
             + ["lost_mass"]
-            + [f"raw_logprob_{x}" for x in LETTERS]
-            + [f"terminated_logprob_{x}" for x in LETTERS]
+            + [f"raw_logprob_{x}" for x in args.letters]
+            + [f"terminated_logprob_{x}" for x in args.letters]
             + ["key"]
         )
         for case, key in zip(selected, keys, strict=True):
@@ -131,10 +152,10 @@ def export(args, checkpoint: Checkpoint, selected: list[Case], tokenizer) -> Non
                     case.state,
                     "".join(case.options),
                 ]
-                + [repr(probs[x]) for x in LETTERS]
+                + [repr(probs[x]) for x in args.letters]
                 + [repr(result.terminated.lost_mass)]
-                + [repr(raw[x]) for x in LETTERS]
-                + [repr(term[x]) for x in LETTERS]
+                + [repr(raw[x]) for x in args.letters]
+                + [repr(term[x]) for x in args.letters]
                 + [key]
             )
     print(f"wrote {len(keys)} cases to {args.out}")
@@ -148,7 +169,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--payoffs", choices=list(PAYOFFS), default="coordination")
     parser.add_argument("--memory", type=int, default=MEMORY, help="rounds an agent remembers")
+    parser.add_argument("--letters", default="".join(LETTERS), help="the two names, e.g. FJ")
     parser.add_argument("--limit", type=int, help="only the first N cases")
+    parser.add_argument("--allow-dirty", action="store_true", help="run on uncommitted code")
     parser.add_argument("--cache", type=Path, default=Path("runs/cache.sqlite"))
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -158,13 +181,20 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.command == "export" and args.out is None:
         parser.error("export needs --out")
 
+    letters = tuple(args.letters)
+    if len(letters) != 2 or len(set(letters)) != 2 or not args.letters.isalpha():
+        parser.error("--letters needs two different letters")
+    args.letters = letters
+    if args.command == "build":
+        args.git = require_clean(args.allow_dirty)
+
     import transformers
 
     checkpoint = load_checkpoints()[args.checkpoint]
     tokenizer = transformers.AutoTokenizer.from_pretrained(
         checkpoint.repo, revision=checkpoint.revision
     )
-    selected = cases(memory=args.memory, payoffs=PAYOFFS[args.payoffs])[: args.limit]
+    selected = cases(letters, args.memory, PAYOFFS[args.payoffs])[: args.limit]
     (build if args.command == "build" else export)(args, checkpoint, selected, tokenizer)
 
 

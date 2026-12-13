@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "abm-replay run manifest",
+  "type": "object",
+  "required": [
+    "run_id",
+    "started_utc",
+    "command",
+    "argv",
+    "config",
+    "seeds",
+    "models",
+    "template_hashes",
+    "table_hashes",
+    "packages",
+    "python",
+    "git",
+    "hardware"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$"
+    },
+    "started_utc": {
+      "type": "string"
+    },
+    "command": {
+      "enum": [
+        "policy build",
+        "game",
+        "verdict"
+      ]
+    },
+    "argv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "config": {
+      "type": "object"
+    },
+    "seeds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "checkpoint",
+          "revision"
+        ],
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "template_hashes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "table_hashes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "python": {
+      "type": "string"
+    },
+    "git": {
+      "type": "object",
+      "required": [
+        "commit",
+        "dirty",
+        "changed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "hardware": {
+      "type": "object",
+      "required": [
+        "system",
+        "machine",
+        "processor",
+        "cpus",
+        "memory_gb"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "system": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "processor": {
+          "type": "string"
+        },
+        "cpus": {
+          "type": "integer"
+        },
+        "memory_gb": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}
