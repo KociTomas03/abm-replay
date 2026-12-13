@@ -50,6 +50,16 @@ docker compose run --rm dev python -m abm_replay.llm.probe        # determinism:
 docker compose run --rm dev pytest -m integration                 # model-dependent tests
 ```
 
+## Naming game from policy tables
+
+A policy table holds the model's choice probabilities for every memory state, so populations can be simulated without the model.
+
+```sh
+docker compose run --rm dev python -m abm_replay.policy build --checkpoint instruct7b --memory 2
+docker compose run --rm dev python -m abm_replay.policy export --checkpoint instruct7b --memory 2 --out runs/table.csv
+uv run python -m abm_replay.verdict --out runs/game runs/table.csv   # simulate and apply the criteria
+```
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

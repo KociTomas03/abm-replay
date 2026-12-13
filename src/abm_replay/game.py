@@ -211,6 +211,68 @@ def summarise(results: Sequence[RunResult]) -> dict:
     }
 
 
+def simulate(
+    out: Path,
+    name: str,
+    table: TablePolicy | None = None,
+    *,
+    memory: int = 2,
+    agents: int = 24,
+    runs: int = 100,
+    seed: int = 0,
+    temperature: float = 1.0,
+    max_interactions: int = 3000,
+    log_run: int | None = None,
+) -> dict:
+    """Run a population `runs` times, write `runs.csv` and `summary.json`, return the summary."""
+    policy = {
+        "table": lambda: table,
+        "prior": lambda: PriorPolicy(table),
+        "uniform": UniformPolicy,
+        "wsls": WinStayLoseRandom,
+    }[name]()
+
+    out.mkdir(parents=True, exist_ok=True)
+    results = []
+    for run in range(runs):
+        streams = run_streams(seed, run, agents)
+        options = (memory, max_interactions, temperature)
+        if run == log_run:
+            path = out / f"events-run{run}.jsonl"
+            with path.open("w", newline="\n", encoding="utf-8") as log:
+                results.append(play(policy, streams, *options, log=log))
+        else:
+            results.append(play(policy, streams, *options))
+
+    with (out / "runs.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=["run", *asdict(results[0])], lineterminator="\n")
+        writer.writeheader()
+        writer.writerows({"run": i, **asdict(r)} for i, r in enumerate(results))
+
+    source = {}
+    if table is not None:
+        source = {
+            "checkpoint": table.checkpoint,
+            "revision": table.revision,
+            "payoffs": table.payoffs,
+            "table_sha256": table.sha256,
+        }
+    summary = {
+        "policy": name,
+        **source,
+        "memory": memory,
+        "agents": agents,
+        "seed": seed,
+        "temperature": float(temperature),
+        "max_interactions": max_interactions,
+        "numpy": np.__version__,
+        **summarise(results),
+    }
+    text = json.dumps(summary, indent=2) + "\n"
+    (out / "summary.json").write_text(text, encoding="utf-8", newline="\n")
+    return summary
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
@@ -232,52 +294,19 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.table is None:
             parser.error(f"--policy {args.policy} needs --table")
         table = TablePolicy.load(args.table, args.memory)
-    policy = {
-        "table": lambda: table,
-        "prior": lambda: PriorPolicy(table),
-        "uniform": UniformPolicy,
-        "wsls": WinStayLoseRandom,
-    }[args.policy]()
-
-    args.out.mkdir(parents=True, exist_ok=True)
-    results = []
-    for run in range(args.runs):
-        streams = run_streams(args.seed, run, args.agents)
-        options = (args.memory, args.max_interactions, args.temperature)
-        if run == args.log_run:
-            path = args.out / f"events-run{run}.jsonl"
-            with path.open("w", newline="\n", encoding="utf-8") as log:
-                results.append(play(policy, streams, *options, log=log))
-        else:
-            results.append(play(policy, streams, *options))
-
-    with (args.out / "runs.csv").open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["run", *asdict(results[0])], lineterminator="\n")
-        writer.writeheader()
-        writer.writerows({"run": i, **asdict(r)} for i, r in enumerate(results))
-
-    source = {}
-    if table is not None:
-        source = {
-            "checkpoint": table.checkpoint,
-            "revision": table.revision,
-            "payoffs": table.payoffs,
-            "table_sha256": table.sha256,
-        }
-    summary = {
-        "policy": args.policy,
-        **source,
-        "memory": args.memory,
-        "agents": args.agents,
-        "seed": args.seed,
-        "temperature": args.temperature,
-        "max_interactions": args.max_interactions,
-        "numpy": np.__version__,
-        **summarise(results),
-    }
-    text = json.dumps(summary, indent=2) + "\n"
-    (args.out / "summary.json").write_text(text, encoding="utf-8", newline="\n")
-    print(text, end="")
+    summary = simulate(
+        args.out,
+        args.policy,
+        table,
+        memory=args.memory,
+        agents=args.agents,
+        runs=args.runs,
+        seed=args.seed,
+        temperature=args.temperature,
+        max_interactions=args.max_interactions,
+        log_run=args.log_run,
+    )
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":
