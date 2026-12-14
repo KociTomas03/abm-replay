@@ -6,7 +6,8 @@ N agents; each picks a letter from its policy, given its own last `memory` round
 an option order drawn for that decision, and both remember the round.
 
 Usage:
-  python -m abm_replay.game [--policy table|prior|uniform|wsls] [--table PATH]
+  python -m abm_replay.game [--policy table|prior|uniform|wsls|memory-rule]
+         [--table PATH]
          [--memory 2] [--agents 24] [--runs 100] [--seed 0] [--temperature 1]
          [--max-interactions 3000] [--log-run I] [--network complete|ring|small-world]
          [--committed K] [--committed-name X] [--allow-dirty] --out DIR
@@ -114,6 +115,22 @@ class WinStayLoseRandom:
         return (math.log(0.5), math.log(0.5)), ""
 
 
+class MemoryRule:
+    """Say the name that matched most often in the remembered rounds.
+
+    A tie, including no match at all, is broken at random. Failed rounds carry no
+    information: unlike win-stay, one failure does not make the agent drop a name.
+    """
+
+    letters = LETTERS
+
+    def decide(self, history: History, order: tuple[str, ...]) -> tuple[Sequence[float], str]:
+        wins = [sum(r.mine == r.partner == x for r in history) for x in self.letters]
+        best = max(wins)
+        leaders = wins.count(best)
+        return tuple(-math.log(leaders) if w == best else -math.inf for w in wins), ""
+
+
 def play(
     policy: Policy,
     streams: Streams,
@@ -202,6 +219,7 @@ def simulate(
         "prior": lambda: PriorPolicy(table),
         "uniform": UniformPolicy,
         "wsls": WinStayLoseRandom,
+        "memory-rule": MemoryRule,
     }[name]()
 
     if len(committed) >= agents or set(committed) - set(policy.letters):
@@ -260,7 +278,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("--policy", choices=["table", "prior", "uniform", "wsls"], default="table")
+    parser.add_argument(
+        "--policy", choices=["table", "prior", "uniform", "wsls", "memory-rule"], default="table"
+    )
     parser.add_argument("--table", type=Path, help="CSV from `abm_replay.policy export`")
     parser.add_argument("--memory", type=int, default=2)
     parser.add_argument("--agents", type=int, default=24)

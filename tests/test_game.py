@@ -7,6 +7,7 @@ import pytest
 
 from abm_replay.ashery_prompt import Round
 from abm_replay.game import (
+    MemoryRule,
     PriorPolicy,
     TablePolicy,
     UniformPolicy,
@@ -146,3 +147,24 @@ def test_table_names_set_the_letters_of_the_game(tmp_path) -> None:
     assert table.letters == ("F", "J")
     result = play(table, run_streams(0, 0, 24))
     assert result.converged and result.letter == "F"
+
+
+@pytest.mark.parametrize(
+    ("rounds", "expected"),
+    [
+        ([], (0.5, 0.5)),
+        (["MQ", "QM"], (0.5, 0.5)),
+        (["QQ", "MQ"], (0.0, 1.0)),
+        (["QQ", "MM"], (0.5, 0.5)),
+        (["MM", "QQ", "MM"], (1.0, 0.0)),
+    ],
+)
+def test_memory_rule_follows_the_most_successful_name(rounds, expected) -> None:
+    history = tuple(Round(r[0], r[1]) for r in rounds)
+    logprobs, _ = MemoryRule().decide(history, ("M", "Q"))
+    assert [math.exp(x) for x in logprobs] == pytest.approx(expected)
+
+
+def test_memory_rule_plays_the_game() -> None:
+    result = play(MemoryRule(), run_streams(0, 0, 6), max_interactions=50)
+    assert 0 < result.interactions <= 50
