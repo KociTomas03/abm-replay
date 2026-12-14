@@ -18,7 +18,7 @@ from abm_replay.states import History, option_orders, state_key
 
 @dataclass(frozen=True)
 class Decision:
-    choice: str
+    choice: str | int
     record: Mapping = field(default_factory=dict)
     """What the event log keeps beside the choice."""
 
@@ -26,8 +26,8 @@ class Decision:
 class Agent(Protocol):
     def act(self, rng: np.random.Generator) -> Decision: ...
 
-    def update(self, outcome: Round) -> None:
-        """Own and partner's choice in the interaction just played."""
+    def update(self, outcome: object) -> None:
+        """What happened in the interaction just played; its form depends on the scenario."""
         ...
 
 

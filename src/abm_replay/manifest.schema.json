@@ -30,7 +30,8 @@
       "enum": [
         "policy build",
         "game",
-        "verdict"
+        "verdict",
+        "minimal"
       ]
     },
     "argv": {
