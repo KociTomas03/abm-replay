@@ -1,17 +1,15 @@
 """A minimal two-name naming game played from a policy table.
 
-N agents; each interaction draws two distinct agents at random. Each picks a letter
-from its policy, given its own last `memory` rounds and an option order drawn for that
-decision, and both remember the round. A run has reached a convention when at least
-95 % of the last 3·N interactions matched.
-
-The measure is matching in every condition, so that a convention under reversed
-payoffs would show that it is not driven by the payoffs.
+The command line over the simulation core: `agents` (who plays), `network` (who can
+meet), `scenarios` (what a meeting is and when a run is over), `scheduler` (the loop).
+N agents; each picks a letter from its policy, given its own last `memory` rounds and
+an option order drawn for that decision, and both remember the round.
 
 Usage:
   python -m abm_replay.game [--policy table|prior|uniform|wsls] [--table PATH]
          [--memory 2] [--agents 24] [--runs 100] [--seed 0] [--temperature 1]
-         [--max-interactions 3000] [--log-run I] [--allow-dirty] --out DIR
+         [--max-interactions 3000] [--log-run I] [--network complete|ring|small-world]
+         [--committed K] [--committed-name X] [--allow-dirty] --out DIR
 """
 
 import argparse
@@ -20,29 +18,21 @@ import hashlib
 import json
 import math
 import statistics
-from collections import Counter, deque
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import IO, Protocol
+from typing import IO
 
 import numpy as np
 
-from abm_replay.ashery_prompt import Round
+from abm_replay import network, scheduler
+from abm_replay.agents import Agent, CommittedAgent, Policy, PolicyAgent
 from abm_replay.provenance import manifest, require_clean, write_manifest
-from abm_replay.sampler import Streams, apply_temperature, draw, run_streams, sample
+from abm_replay.sampler import Streams, run_streams
+from abm_replay.scenarios import Convention, RunResult
 from abm_replay.states import History, memory_states, option_orders, state_key
 
 LETTERS = ("M", "Q")
-THRESHOLD = 0.95
-
-
-class Policy(Protocol):
-    letters: tuple[str, ...]
-
-    def decide(self, history: History, order: tuple[str, ...]) -> tuple[Sequence[float], str]:
-        """Log-probabilities of `letters`, and the cache key they come from ("" if none)."""
-        ...
 
 
 @dataclass(frozen=True)
@@ -124,15 +114,6 @@ class WinStayLoseRandom:
         return (math.log(0.5), math.log(0.5)), ""
 
 
-@dataclass(frozen=True)
-class RunResult:
-    converged: bool
-    interactions: int
-    letter: str
-    letter_share: float
-    match_rate: float
-
-
 def play(
     policy: Policy,
     streams: Streams,
@@ -140,65 +121,21 @@ def play(
     max_interactions: int = 3000,
     temperature: float = 1.0,
     log: IO[str] | None = None,
+    topology: str = "complete",
+    committed: Sequence[str] = (),
 ) -> RunResult:
-    """One run. `letter` and `letter_share` describe the matches in the last window."""
-    agents = len(streams.agents)
-    if agents < 2 or memory < 1:
-        raise ValueError("at least two agents and a memory of one round are required")
-    window = 3 * agents
-    needed = math.ceil(THRESHOLD * window)
-    letters = policy.letters
-    orders = option_orders(letters)
-    histories: list[deque[Round]] = [deque(maxlen=memory) for _ in range(agents)]
-    recent: deque[str] = deque(maxlen=window)  # the matched letter, or "" for a mismatch
-    matches = 0
-    converged = False
-    step = 0
-
-    while step < max_interactions and not converged:
-        step += 1
-        first = draw(streams.scheduler, agents)
-        second = draw(streams.scheduler, agents - 1)
-        second += second >= first
-        choices = []
-        for agent, partner in ((first, second), (second, first)):
-            rng = streams.agents[agent]
-            order = tuple(orders[draw(rng, len(orders))])
-            history = tuple(histories[agent])
-            logprobs, key = policy.decide(history, order)
-            probabilities = apply_temperature(logprobs, temperature)
-            choice = letters[sample(probabilities, rng)]
-            choices.append(choice)
-            if log is not None:
-                event = {
-                    "step": step,
-                    "agent": agent,
-                    "partner": partner,
-                    "state": state_key(history),
-                    "order": "".join(order),
-                    "key": key,
-                    f"p_{letters[0]}": probabilities[0],
-                    "choice": choice,
-                }
-                log.write(json.dumps(event, sort_keys=True) + "\n")
-        a, b = choices
-        histories[first].append(Round(a, b))
-        histories[second].append(Round(b, a))
-        if len(recent) == window:
-            matches -= recent[0] != ""
-        recent.append(a if a == b else "")
-        matches += a == b
-        converged = len(recent) == window and matches >= needed
-
-    counts = Counter(x for x in recent if x)
-    letter, count = counts.most_common(1)[0] if counts else ("", 0)
-    return RunResult(
-        converged=converged,
-        interactions=step,
-        letter=letter if converged else "",
-        letter_share=count / matches if matches else 0.0,
-        match_rate=matches / len(recent),
-    )
+    """One run. The last `len(committed)` agents always say their name; the rest follow
+    the policy."""
+    size = len(streams.agents)
+    agents: list[Agent] = [
+        PolicyAgent(policy, memory, temperature) for _ in range(size - len(committed))
+    ]
+    agents += [CommittedAgent(name) for name in committed]
+    scenario = Convention(agents)
+    pairs = network.build(topology, size, streams.network_seed)
+    emit = scheduler.jsonl(log) if log is not None else None
+    steps = scheduler.run(scenario, streams, pairs, max_interactions, emit)
+    return scenario.result(steps)
 
 
 def wilson(successes: int, total: int, z: float = 1.959963984540054) -> tuple[float, float]:
@@ -228,7 +165,16 @@ def summarise(results: Sequence[RunResult], letters: Sequence[str] = LETTERS) ->
     }
 
 
-CONFIG_KEYS = ("policy", "payoffs", "memory", "agents", "temperature", "max_interactions")
+CONFIG_KEYS = (
+    "policy",
+    "payoffs",
+    "memory",
+    "agents",
+    "temperature",
+    "max_interactions",
+    "network",
+    "committed",
+)
 
 
 def models_of(tables: Sequence[TablePolicy]) -> list[dict[str, str]]:
@@ -247,6 +193,8 @@ def simulate(
     temperature: float = 1.0,
     max_interactions: int = 3000,
     log_run: int | None = None,
+    topology: str = "complete",
+    committed: Sequence[str] = (),
 ) -> dict:
     """Run a population `runs` times, write `runs.csv` and `summary.json`, return the summary."""
     policy = {
@@ -256,17 +204,26 @@ def simulate(
         "wsls": WinStayLoseRandom,
     }[name]()
 
+    if len(committed) >= agents or set(committed) - set(policy.letters):
+        raise ValueError(f"committed agents must be a minority saying one of {policy.letters}")
+
     out.mkdir(parents=True, exist_ok=True)
     results = []
     for run in range(runs):
         streams = run_streams(seed, run, agents)
-        options = (memory, max_interactions, temperature)
+        options = {
+            "memory": memory,
+            "max_interactions": max_interactions,
+            "temperature": temperature,
+            "topology": topology,
+            "committed": committed,
+        }
         if run == log_run:
             path = out / f"events-run{run}.jsonl"
             with path.open("w", newline="\n", encoding="utf-8") as log:
-                results.append(play(policy, streams, *options, log=log))
+                results.append(play(policy, streams, log=log, **options))
         else:
-            results.append(play(policy, streams, *options))
+            results.append(play(policy, streams, **options))
 
     with (out / "runs.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["run", *asdict(results[0])], lineterminator="\n")
@@ -290,6 +247,8 @@ def simulate(
         "temperature": float(temperature),
         "max_interactions": max_interactions,
         "numpy": np.__version__,
+        **({"network": topology} if topology != "complete" else {}),
+        **({"committed": list(committed)} if committed else {}),
         **summarise(results, policy.letters),
     }
     text = json.dumps(summary, indent=2) + "\n"
@@ -310,6 +269,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--max-interactions", type=int, default=3000)
     parser.add_argument("--log-run", type=int, help="write the event log of this run")
+    parser.add_argument("--network", choices=network.NETWORKS, default="complete")
+    parser.add_argument("--committed", type=int, default=0, help="how many agents are committed")
+    parser.add_argument("--committed-name", help="the name they say; default: the second one")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--allow-dirty", action="store_true", help="run on uncommitted code")
     args = parser.parse_args(argv)
@@ -320,6 +282,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.table is None:
             parser.error(f"--policy {args.policy} needs --table")
         table = TablePolicy.load(args.table, args.memory)
+    committed = ()
+    if args.committed:
+        letters = table.letters if table else LETTERS
+        committed = (args.committed_name or letters[1],) * args.committed
     summary = simulate(
         args.out,
         args.policy,
@@ -331,6 +297,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         temperature=args.temperature,
         max_interactions=args.max_interactions,
         log_run=args.log_run,
+        topology=args.network,
+        committed=committed,
     )
     write_manifest(
         args.out,

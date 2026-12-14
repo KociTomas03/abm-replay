@@ -9,6 +9,7 @@ authors = [{ name = "Tomáš Kocí" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "dulwich>=1.2.22",
+    "networkx>=3.7",
     "numpy>=2.5.5",
 ]
 

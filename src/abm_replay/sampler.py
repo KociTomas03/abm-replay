@@ -1,10 +1,10 @@
 """Seeded sampling of actions from stored log-probabilities.
 
 Seed hierarchy (numpy `SeedSequence`): master seed -> run -> one scheduler stream and
-one stream per agent. A stream depends only on (master seed, run index, position), so
-adding runs or reordering work does not change the draws of an existing run. Only
-`Generator.random()` is used: results rest on PCG64's uniforms, not on numpy's
-higher-level sampling methods.
+one stream per agent, plus a seed for a random network. A stream depends only on
+(master seed, run index, position), so adding runs or reordering work does not change the
+draws of an existing run. Only `Generator.random()` is used: results rest on PCG64's
+uniforms, not on numpy's higher-level sampling methods.
 """
 
 import math
@@ -18,14 +18,16 @@ import numpy as np
 class Streams:
     scheduler: np.random.Generator
     agents: tuple[np.random.Generator, ...]
+    network_seed: int = 0
 
 
 def run_streams(master_seed: int, run_index: int, agents: int) -> Streams:
     if run_index < 0 or agents < 1:
         raise ValueError("run_index must be >= 0 and agents >= 1")
     run = np.random.SeedSequence(master_seed, spawn_key=(run_index,))
-    scheduler, *rest = (np.random.Generator(np.random.PCG64(s)) for s in run.spawn(agents + 1))
-    return Streams(scheduler, tuple(rest))
+    *players, network = run.spawn(agents + 2)
+    scheduler, *rest = (np.random.Generator(np.random.PCG64(s)) for s in players)
+    return Streams(scheduler, tuple(rest), int(network.generate_state(1)[0]))
 
 
 def apply_temperature(logprobs: Sequence[float], temperature: float) -> tuple[float, ...]:

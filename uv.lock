@@ -12,6 +12,7 @@ version = "0.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "dulwich" },
+    { name = "networkx" },
     { name = "numpy" },
 ]
 
@@ -34,6 +35,7 @@ dev = [
 requires-dist = [
     { name = "dulwich", specifier = ">=1.2.22" },
     { name = "huggingface-hub", marker = "extra == 'llm'", specifier = ">=2.7.0" },
+    { name = "networkx", specifier = ">=3.7" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "torch", marker = "extra == 'llm'", specifier = ">=2.15.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "transformers", marker = "extra == 'llm'", specifier = ">=5.27.0" },

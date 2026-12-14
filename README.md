@@ -60,6 +60,8 @@ docker compose run --rm dev python -m abm_replay.policy export --checkpoint inst
 uv run python -m abm_replay.verdict --out runs/game runs/table.csv   # simulate and apply the criteria
 ```
 
+The simulation core is split into `agents` (act, update), `scenarios` (one interaction, termination, metrics), `network` (complete, ring, small world) and `scheduler` (the seeded step loop and event log). `game` also takes `--network` and `--committed K`.
+
 ## Provenance
 
 `policy build`, `game` and `verdict` write a run manifest (schema: [`manifest.schema.json`](src/abm_replay/manifest.schema.json)) and refuse to run while `src/`, `pyproject.toml` or `uv.lock` differ from the last commit; `--allow-dirty` overrides this and is recorded in the manifest.
